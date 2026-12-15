@@ -2,20 +2,34 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
+const ALLOWED_SCHEMA_KEYS = new Set([
+  "type",
+  "description",
+  "enum",
+  "required",
+  "minimum",
+  "maximum",
+  "minLength",
+  "maxLength",
+  "format",
+]);
+
 function cleanSchemaForGemini(schema) {
   if (!schema || typeof schema !== "object") return schema;
   const cleaned = {};
+
   for (const [key, value] of Object.entries(schema)) {
-    if (["$schema", "additionalProperties", "default"].includes(key)) continue;
-    if (key === "properties" && value && typeof value === "object") {
+    if (ALLOWED_SCHEMA_KEYS.has(key)) {
+      cleaned[key] = value;
+    } else if (key === "properties" && value && typeof value === "object") {
       cleaned.properties = {};
       for (const [pKey, pVal] of Object.entries(value)) {
         cleaned.properties[pKey] = cleanSchemaForGemini(pVal);
       }
     } else if (key === "items") {
       cleaned.items = cleanSchemaForGemini(value);
-    } else {
-      cleaned[key] = value;
+    } else if (key === "anyOf" && Array.isArray(value)) {
+      cleaned.anyOf = value.map(cleanSchemaForGemini);
     }
   }
   return cleaned;

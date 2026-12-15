@@ -1,6 +1,7 @@
 import { GoogleGenAI } from "@google/genai";
 
 const MAX_ITERATIONS = 6;
+const SENSITIVE_TOOLS = new Set(["toggle_user_status"]);
 
 const SYSTEM_INSTRUCTION = `
 Tu es l'Agent IA Administrateur autonome de SmartAppoint.
@@ -26,7 +27,7 @@ export function createAgentOrchestrator({ apiKey, mcp, askHumanConfirm }) {
         console.log(`\n[Loop Step ${step}/${MAX_ITERATIONS}] 🧠 Réflexion de l'agent...`);
 
         const response = await ai.models.generateContent({
-          model: "gemini-2.5-flash",
+          model: "gemini-3.5-flash-lite",
           contents: history,
           config: {
             systemInstruction: SYSTEM_INSTRUCTION,
@@ -45,16 +46,29 @@ export function createAgentOrchestrator({ apiKey, mcp, askHumanConfirm }) {
         const responseParts = [];
         for (const call of calls) {
           console.log(`  🔧 Appel MCP -> ${call.name}(${JSON.stringify(call.args)})`);
+
+          // حاجز Human-in-the-Loop حتمي لا يمكن للـ LLM تجاوزه
+          if (SENSITIVE_TOOLS.has(call.name) && askHumanConfirm) {
+            const approved = await askHumanConfirm(
+              `Outil sensible [${call.name}] avec ${JSON.stringify(call.args)}`
+            );
+            if (!approved) {
+              const blocked = {
+                success: false,
+                blockedByHuman: true,
+                message: "Action refusée par l'administrateur humain.",
+              };
+              console.log(`  🛑 Bloqué par l'humain.`);
+              responseParts.push({
+                functionResponse: { name: call.name, response: { result: blocked } },
+              });
+              continue;
+            }
+            call.args = { ...call.args, confirm: true };
+          }
+
           const toolResult = await mcp.callTool(call.name, call.args);
           console.log(`  📦 Observation <- ${JSON.stringify(toolResult).slice(0, 220)}...`);
-
-          // Human-in-the-Loop عند حاجز الأمان
-          if (toolResult?.dryRun && askHumanConfirm) {
-            const approved = await askHumanConfirm(toolResult.message);
-            toolResult.humanDecision = approved
-              ? "APPROVED: l'admin confirme, relance maintenant avec confirm=true."
-              : "REJECTED: l'admin a refusé, annule l'opération et informe-le.";
-          }
 
           responseParts.push({
             functionResponse: {
@@ -63,7 +77,6 @@ export function createAgentOrchestrator({ apiKey, mcp, askHumanConfirm }) {
             },
           });
         }
-
         // نعيد الملاحظات إلى الذاكرة ليستمر الـ Loop تلقائياً
         history.push({ role: "user", parts: responseParts });
       }

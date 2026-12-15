@@ -110,7 +110,7 @@ export function createSmartAppointClient(supabaseUrl, serviceRoleKey) {
           city: city || null,
           specialite: specialite || null,
           is_active: true,
-          validation: role === "professional" ? "a valider" : "valide",
+          validation: "a valider",
         })
         .select(SAFE_USER_COLUMNS)
         .single();

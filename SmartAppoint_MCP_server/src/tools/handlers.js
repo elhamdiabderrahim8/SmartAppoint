@@ -38,6 +38,47 @@ export function createToolHandlers(client, auditFn) {
       const users = await client.listUsers(args);
       return { count: users.length, users };
     },
+    async createUser(rawArgs) {
+      const parsed = z.object(toolSchemas.create_user).safeParse(rawArgs);
+      if (!parsed.success) {
+        return {
+          success: false,
+          errorCode: "VALIDATION_ERROR",
+          retryable: true,
+          hint: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join(" | "),
+        };
+      }
+
+      const existing = await client.getUserByEmail(parsed.data.email);
+      if (existing) {
+        return {
+          success: false,
+          errorCode: "EMAIL_ALREADY_EXISTS",
+          retryable: false,
+          hint: "Cet email existe déjà. Utilisez list_users pour vérifier son statut au lieu de recréer.",
+          existingUser: existing,
+        };
+      }
+
+      try {
+        const created = await client.createUser(parsed.data);
+        await auditFn({
+          tool: "create_user",
+          targetId: created.id,
+          email: created.email,
+          role: created.role,
+          status: "EXECUTED",
+        });
+        return { success: true, user: created };
+      } catch (err) {
+        return {
+          success: false,
+          errorCode: "CREATION_FAILED",
+          retryable: true,
+          hint: err.message,
+        };
+      }
+    },
 
     async getAppointmentsSummary(rawArgs = {}) {
       const args = z.object(toolSchemas.get_appointments_summary).parse(rawArgs);
